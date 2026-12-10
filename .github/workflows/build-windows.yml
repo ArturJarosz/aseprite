@@ -1,0 +1,58 @@
+name: Build Windows x64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: aseprite/get-ninja@main
+
+      - uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: x64
+
+      - name: Download Skia
+        shell: bash
+        run: |
+          skia_url=$(bash laf/misc/skia-url.sh release windows x64)
+          curl --fail --location --retry 3 --output skia.zip "$skia_url"
+          unzip -q skia.zip -d skia
+
+      - name: Build Aseprite
+        shell: pwsh
+        run: |
+          $skia = Join-Path $PWD 'skia'
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo `
+            -DENABLE_TESTS=OFF `
+            -DENABLE_SCRIPTING=ON `
+            -DLAF_BACKEND=skia `
+            "-DSKIA_DIR=$skia" `
+            "-DSKIA_LIBRARY_DIR=$skia/out/Release-x64"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --target aseprite
+
+      - name: Verify the build
+        shell: pwsh
+        run: .\build\bin\aseprite.exe --version
+
+      - name: Upload the Windows build
+        uses: actions/upload-artifact@v6
+        with:
+          name: aseprite-windows-x64
+          path: |
+            build/bin/
+            !build/bin/**/*.pdb
+          if-no-files-found: error
+          retention-days: 7
